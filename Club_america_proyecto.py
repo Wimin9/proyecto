@@ -21,8 +21,8 @@ Cumplimiento de Temario Técnico:
 
 import os
 import sqlite3
-from dataclasses import dataclass, field
-from typing import List, Dict, Tuple, Optional
+from dataclasses import dataclass
+from typing import List, Dict, Tuple
 
 import numpy as np
 import pandas as pd
@@ -80,9 +80,9 @@ class AnalizadorClubAmerica:
 
     def __init__(
         self,
-        archivo_general: str = "Historial_Partidos_America_2000_2026-v15.xlsx",
-        archivo_torneos: str = "Historial_Partidos_Club_America-v5.xlsx",
-        archivo_jugadores: str = "club_america_dataset_jugadores-v10.xlsx",
+        archivo_general: str = "Historial_Partidos_America_2000_2026-v15.csv",
+        archivo_torneos: str = "Historial_Partidos_Club_America-v5.csv",
+        archivo_jugadores: str = "club_america_dataset_jugadores-v10.csv",
         db_path: str = "club_america_historico.db"
     ) -> None:
         self.archivo_general = archivo_general
@@ -97,17 +97,29 @@ class AnalizadorClubAmerica:
         self.competiciones_unicas: set = set()  # Tipo estructurado: Conjunto (set)
         self.resultados_ml: Dict[str, object] = {}  # Tipo estructurado: Diccionario
 
+    @staticmethod
+    def _leer_csv(ruta: str) -> pd.DataFrame:
+        """Lee un archivo CSV probando codificaciones habituales."""
+        for enc in ("utf-8-sig", "utf-8", "latin-1"):
+            try:
+                return pd.read_csv(ruta, encoding=enc)
+            except UnicodeDecodeError:
+                continue
+        return pd.read_csv(ruta)
+
     # --------------------------------------------------------------------------
     # 2. PROCESAMIENTO Y LIMPIEZA DE DATOS ESTRUCTURADOS
     # --------------------------------------------------------------------------
     def cargar_y_procesar_datos(self) -> None:
-        """Carga los 3 archivos Excel, limpia nulos y calcula KPIs."""
+        """Carga los 3 archivos CSV, limpia nulos y calcula KPIs."""
         try:
             # 1) Historial General 2000–2026
-            df_g = pd.read_excel(
-                self.archivo_general, sheet_name="Todos los Partidos", skiprows=3
-            )
+            df_g = self._leer_csv(self.archivo_general)
             df_g = df_g.dropna(subset=["Fecha"]).copy()
+            df_g["Año"] = pd.to_numeric(df_g["Año"], errors="coerce")
+            df_g["GF América"] = pd.to_numeric(df_g["GF América"], errors="coerce")
+            df_g["GC América"] = pd.to_numeric(df_g["GC América"], errors="coerce")
+            df_g = df_g.dropna(subset=["Año", "GF América", "GC América"]).copy()
             df_g["Año"] = df_g["Año"].astype(int)
             df_g["GF América"] = df_g["GF América"].astype(int)
             df_g["GC América"] = df_g["GC América"].astype(int)
@@ -118,16 +130,17 @@ class AnalizadorClubAmerica:
             df_g["Puntos"] = df_g["Resultado"].map(mapa_puntos).fillna(0).astype(int)
             df_g["Es_Oficial"] = df_g["Liga / Copa"] != "Amistosos de clubes"
             self.df_partidos = df_g
-            self.competiciones_unicas = set(df_g["Liga / Copa"].unique())
+            self.competiciones_unicas = set(df_g["Liga / Copa"].dropna().unique())
 
             # 2) Historial de Torneos Clausura / Verano
-            df_t = pd.read_excel(
-                self.archivo_torneos, sheet_name="Todos los Partidos", skiprows=3
-            )
+            df_t = self._leer_csv(self.archivo_torneos)
             self.df_clausuras = df_t.dropna(subset=["Fecha"]).copy()
 
             # 3) Dataset de Jugadores (Apertura 1996–2026)
-            df_j = pd.read_excel(self.archivo_jugadores, sheet_name="in")
+            df_j = self._leer_csv(self.archivo_jugadores)
+            for col in ("pj", "pt", "goles_o_ge", "asistencias", "tarjetas"):
+                if col in df_j.columns:
+                    df_j[col] = pd.to_numeric(df_j[col], errors="coerce").fillna(0).astype(int)
             df_j["g_plus_a"] = np.where(
                 df_j["posicion"] == "Portero",
                 0,
@@ -135,12 +148,12 @@ class AnalizadorClubAmerica:
             )
             self.df_jugadores = df_j
             print(
-                f"[OK] Datos cargados: {len(self.df_partidos)} partidos generales, "
+                f"[OK] Datos CSV cargados: {len(self.df_partidos)} partidos generales, "
                 f"{len(self.df_clausuras)} partidos Clausura y "
                 f"{len(self.df_jugadores)} registros de jugadores."
             )
         except FileNotFoundError as exc:
-            print(f"[AVISO] Archivo no encontrado ({exc}). Verifica las rutas.")
+            print(f"[AVISO] Archivo CSV no encontrado ({exc}). Verifica las rutas.")
         except Exception as exc:
             print(f"[ERROR] Ocurrió un problema durante el procesamiento: {exc}")
 
